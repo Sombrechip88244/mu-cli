@@ -7,7 +7,7 @@ from rich.text import Text
 # --- ACTUAL IMPORTS ---
 from .metadata import search_song 
 from .link_finder import get_youtube_url 
-from .downloader import download_audio 
+from .downloader import download_song 
 # ----------------------
 
 console = Console()
@@ -15,7 +15,6 @@ console = Console()
 def main():
     """The main entry point for the mu-cli application."""
     
-    # Display a friendly header
     console.print(
         Panel(
             Text("µ-CLI - Music Command Line Interface", justify="center", style="bold magenta"), 
@@ -23,7 +22,6 @@ def main():
         )
     )
     
-    # 1. Setup argument parsing
     parser = argparse.ArgumentParser(
         description="Search for music and download audio files using yt-dlp.",
         prog="mu-cli"
@@ -45,17 +43,25 @@ def main():
     # 2. STEP 1: Get Clean Metadata (via MusicBrainz)
     
     console.print("Processing 1/3: Finding clean metadata...", style="cyan")
-    metadata = search_song(user_query)
+    
+    # Returns (artist, title, cover_art_url)
+    metadata = search_song(user_query) 
     
     if not metadata:
         console.print("[bold red]❌ Metadata Search Failed:[/bold red] Could not find a matching track on MusicBrainz.", style="red")
         sys.exit(1)
         
-    artist, title = metadata
+    # Unpack the three elements
+    artist, title, cover_art_url = metadata
+    
     console.print(f"[bold green]✅ Metadata Found:[/bold green] [dim]{artist}[/dim] - [dim]{title}[/dim]")
-    
-    
-    # 3. STEP 2: Find YouTube Link (via Scraper)
+    if cover_art_url:
+        console.print(f"[dim green]   Art URL found.[/dim green]")
+    else:
+        console.print(f"[dim yellow]   Warning: No cover art found.[/dim yellow]")
+
+
+    # 3. STEP 2: Find YouTube Link (via yt-dlp search)
     
     console.print("\nProcessing 2/3: Searching YouTube for link...", style="cyan")
     youtube_url = get_youtube_url(artist, title)
@@ -71,7 +77,8 @@ def main():
     
     console.print("\nProcessing 3/3: Downloading and converting audio...", style="cyan")
     
-    if download_audio(youtube_url, artist, title):
+    # Pass the new cover_art_url to the downloader
+    if download_song(youtube_url, artist, title, cover_art_url): 
         console.print("-" * 40)
         console.print("\n[bold blue]🚀 Operation complete! Your music is ready.[/bold blue]")
     else:

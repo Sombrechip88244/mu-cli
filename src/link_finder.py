@@ -1,7 +1,7 @@
+# src/link_finder.py (Forced Channel Search)
 from yt_dlp import YoutubeDL
 import sys
 
-# Define default options to be used by YoutubeDL
 YDL_OPTS = {
     'quiet': True,
     'skip_download': True,
@@ -10,44 +10,42 @@ YDL_OPTS = {
 
 def get_youtube_url(artist: str, title: str) -> str | None:
     """
-    Searches YouTube using yt-dlp's internal search mechanism, which is more robust 
-    than many standalone scrapers.
-    
-    Args:
-        artist: The clean artist name.
-        title: The clean song title.
-
-    Returns:
-        The full YouTube URL string, or None if no results are found.
+    Searches YouTube, explicitly prioritizing the official artist channel.
     """
     
-    # Use ytsearch for the most resilient search
-    search_query = f"ytsearch1:{artist} - {title}"
+    # --- FIX: FORCED CHANNEL SEARCH ---
+    
+    # 1. Clean the artist name for the channel search (remove ' & ' etc.)
+    safe_artist = artist.split(' & ')[0]
+    
+    # 2. Construct the search query to force the search on the official channel.
+    # We search the official 'Led Zeppelin' channel (or whatever is found in metadata)
+    # for a video containing the title. This is the most precise method.
+    
+    search_query = f"ytsearch10:channel:{safe_artist} {title} official"
+    
+    # We search for 10 results and will look for the first one that is NOT a cover/live version.
     
     try:
         with YoutubeDL(YDL_OPTS) as ydl:
-            # yt-dlp uses the 'extract_info' function to perform searches when given 'ytsearch' prefix
-            # This returns the video information directly, rather than a raw list of results.
             info = ydl.extract_info(search_query, download=False)
             
-            # The result for ytsearch1: is a dictionary containing a 'entries' list
-            if info and 'entries' in info and len(info['entries']) > 0:
-                # The first entry contains the URL
-                url = info['entries'][0].get('webpage_url')
-                return url
+            if info and 'entries' in info:
+                # Iterate through results to find the best match (excluding covers/live)
+                for entry in info['entries']:
+                    url = entry.get('webpage_url')
+                    entry_title = entry.get('title', '').lower()
+                    
+                    if url and "youtube.com/watch" in url:
+                        # Skip live versions, covers, and remixes
+                        if "live" in entry_title or "cover" in entry_title or "remix" in entry_title:
+                            continue
+                        
+                        # Return the first high-quality match found on the official channel
+                        return url
         
-        # If no video is found
         return None
 
     except Exception as e:
-        # Check specifically if ffmpeg is causing a problem, though less likely here
-        if "ffmpeg" in str(e).lower():
-             print("An error occurred: ffmpeg missing or configuration issue.", file=sys.stderr)
-        else:
-            print(f"An error occurred during YouTube link search: {e}", file=sys.stderr)
+        print(f"An error occurred during YouTube link search: {e}", file=sys.stderr)
         return None
-
-if __name__ == '__main__':
-    # Test cases
-    link = get_youtube_url("Led Zeppelin", "Stairway to Heaven")
-    print(f"Link: {link}")

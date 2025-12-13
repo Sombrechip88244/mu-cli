@@ -1,57 +1,76 @@
+# src/metadata.py (Smart Cleaning Version)
 import musicbrainzngs
 import time
-import sys
 
 # --- Identity Settings ---
 APP_NAME = "Mu-CLI"
 APP_VERSION = "0.1"
-# Use a generic, non-personal project email
 CONTACT_EMAIL = "mu-cli-project-support@example.com"
 
-# Set the MusicBrainz client identity and enable internal rate limiting
 musicbrainzngs.set_useragent(APP_NAME, APP_VERSION, CONTACT_EMAIL)
-musicbrainzngs.set_rate_limit(True) # Helps prevent Connection Reset errors
+musicbrainzngs.set_rate_limit(True) 
 
-def search_song(query: str) -> tuple[str, str] | None:
-    """
-    Searches MusicBrainz for a recording and returns the clean artist and title.
-    """
-    # Introduce a short, polite pause before calling the API
+def search_song(query: str) -> tuple[str, str, str | None] | None:
     time.sleep(0.5) 
     
     try:
-        # Search the 'recording' endpoint for the best match
-        result = musicbrainzngs.search_recordings(query=query, limit=5)
+        # 1. SEARCH: Direct extraction
+        search_result = musicbrainzngs.search_recordings(query=query, limit=5) 
         
-        # Check if any recordings were found
-        if not result['recording-list']:
+        if not search_result.get('recording-list'):
             return None
-        
-        # Get the best match (the first result)
-        best_match = result['recording-list'][0]
 
-        # Extract the clean title
-        title = best_match['title']
+        # Pick the first result
+        final_match = search_result['recording-list'][0]
         
-        # Extract the clean artist name and join multiple credits
-        artist_credits = [artist_info['artist']['name'] 
-                          for artist_info in best_match['artist-credit']]
-        artist = " & ".join(artist_credits)
+        # 2. EXTRACT RAW DATA
+        title = final_match.get('title', "Unknown Title")
         
-        return (artist, title)
+        artist_credits = final_match.get('artist-credit', [])
+        artist = "Unknown Artist"
+        if artist_credits:
+             artists = []
+             for credit in artist_credits:
+                 if isinstance(credit, dict) and 'artist' in credit:
+                     artists.append(credit['artist']['name'])
+                 elif isinstance(credit, str):
+                     artists.append(credit)
+             if artists:
+                 artist = " & ".join(artists)
 
-    except musicbrainzngs.WebServiceError as e:
-        # We exit here because the connection is critical for metadata
-        print(f"MusicBrainz API Error: {e}")
-        # Use sys.exit(1) in a production app if an API is down, but here we just return None
-        return None
+        # 3. SMART CLEANING (The Fix for 'kalocin'/'hololoco')
+        # If the title looks like "Artist - Title" (e.g. "Led Zeppelin - Stairway to Heaven")
+        # and the artist is suspicious, we trust the Title instead.
+        
+        BAD_ARTISTS = ["kalocin", "hololoco", "unknown artist", "varkiza"]
+        
+        if " - " in title:
+            parts = title.split(" - ", 1) # Split only on the first dash
+            potential_artist = parts[0].strip()
+            potential_title = parts[1].strip()
+            
+            # If current artist is bad, OR if the potential artist is clearly the one we want
+            if any(bad in artist.lower() for bad in BAD_ARTISTS) or len(artist) < 3:
+                artist = potential_artist
+                title = potential_title
+
+        # 4. FETCH COVER ART (Safe Mode)
+        cover_art_url = None
+        try:
+            if 'id' in final_match:
+                time.sleep(0.5)
+                lookup = musicbrainzngs.get_recording_by_id(final_match['id'], includes=['releases'])
+                if 'release-list' in lookup.get('recording', {}):
+                    rel = lookup['recording']['release-list'][0]
+                    if 'release-group' in rel:
+                        imgs = musicbrainzngs.get_release_group_image_list(rel['release-group']['id'])
+                        if imgs.get('images'):
+                            cover_art_url = imgs['images'][0].get('image')
+        except Exception:
+            pass
+
+        return (artist, title, cover_art_url)
+
     except Exception as e:
-        print(f"An unexpected error occurred during metadata search: {e}")
+        print(f"Metadata Error: {e}")
         return None
-
-if __name__ == '__main__':
-    # Test cases
-    test_queries = ["beatles hey jude"]
-    for q in test_queries:
-        metadata = search_song(q)
-        print(f"Result for '{q}': {metadata}")
