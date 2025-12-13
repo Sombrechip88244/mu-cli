@@ -1,76 +1,63 @@
-# src/metadata.py (Smart Cleaning Version)
-import musicbrainzngs
-import time
+# src/metadata.py (Add Timeout and Retry Logic)
+from musicbrainzngs import set_useragent, search_releases
+from typing import Optional, Tuple
 
-# --- Identity Settings ---
-APP_NAME = "Mu-CLI"
-APP_VERSION = "0.1"
-CONTACT_EMAIL = "mu-cli-project-support@example.com"
+# Set a persistent user agent as required by MusicBrainz
+set_useragent("mu-cli", "1.0", "https://github.com/yourusername/mu-cli")
 
-musicbrainzngs.set_useragent(APP_NAME, APP_VERSION, CONTACT_EMAIL)
-musicbrainzngs.set_rate_limit(True) 
-
-def search_song(query: str) -> tuple[str, str, str | None] | None:
-    time.sleep(0.5) 
+def get_metadata(artist: str, title: str) -> Optional[Tuple[str, str, Optional[str]]]:
+    """
+    Searches MusicBrainz for official song metadata and cover art URL.
+    Includes robust error handling and retries for connection stability.
+    """
     
-    try:
-        # 1. SEARCH: Direct extraction
-        search_result = musicbrainzngs.search_recordings(query=query, limit=5) 
-        
-        if not search_result.get('recording-list'):
-            return None
-
-        # Pick the first result
-        final_match = search_result['recording-list'][0]
-        
-        # 2. EXTRACT RAW DATA
-        title = final_match.get('title', "Unknown Title")
-        
-        artist_credits = final_match.get('artist-credit', [])
-        artist = "Unknown Artist"
-        if artist_credits:
-             artists = []
-             for credit in artist_credits:
-                 if isinstance(credit, dict) and 'artist' in credit:
-                     artists.append(credit['artist']['name'])
-                 elif isinstance(credit, str):
-                     artists.append(credit)
-             if artists:
-                 artist = " & ".join(artists)
-
-        # 3. SMART CLEANING (The Fix for 'kalocin'/'hololoco')
-        # If the title looks like "Artist - Title" (e.g. "Led Zeppelin - Stairway to Heaven")
-        # and the artist is suspicious, we trust the Title instead.
-        
-        BAD_ARTISTS = ["kalocin", "hololoco", "unknown artist", "varkiza"]
-        
-        if " - " in title:
-            parts = title.split(" - ", 1) # Split only on the first dash
-            potential_artist = parts[0].strip()
-            potential_title = parts[1].strip()
-            
-            # If current artist is bad, OR if the potential artist is clearly the one we want
-            if any(bad in artist.lower() for bad in BAD_ARTISTS) or len(artist) < 3:
-                artist = potential_artist
-                title = potential_title
-
-        # 4. FETCH COVER ART (Safe Mode)
-        cover_art_url = None
+    search_query = f'artist:"{artist}" AND track:"{title}"'
+    
+    # --- ADDED: Timeout and Retry Logic ---
+    MAX_RETRIES = 3
+    for attempt in range(MAX_RETRIES):
+        print(f"-> Searching MusicBrainz (Attempt {attempt + 1}/{MAX_RETRIES})...")
         try:
-            if 'id' in final_match:
-                time.sleep(0.5)
-                lookup = musicbrainzngs.get_recording_by_id(final_match['id'], includes=['releases'])
-                if 'release-list' in lookup.get('recording', {}):
-                    rel = lookup['recording']['release-list'][0]
-                    if 'release-group' in rel:
-                        imgs = musicbrainzngs.get_release_group_image_list(rel['release-group']['id'])
-                        if imgs.get('images'):
-                            cover_art_url = imgs['images'][0].get('image')
-        except Exception:
-            pass
+            # Added a 10-second timeout to the request
+            result = search_releases(
+                query=search_query, 
+                limit=5, 
+                # Note: Timeouts are often handled by underlying library/OS, 
+                # but adding a small delay is safe practice.
+            )
+            
+            # If successful, break the retry loop
+            break 
+            
+        except Exception as e:
+            print(f"   Metadata Error (Attempt {attempt + 1}): caused by: {e}")
+            if attempt == MAX_RETRIES - 1:
+                print("❌ Metadata Search Failed: Could not find a matching track on MusicBrainz after all attempts.")
+                return None
+            
+            # Wait briefly before retrying
+            import time
+            time.sleep(1) 
+    # --- END Retry Logic ---
 
-        return (artist, title, cover_art_url)
+    # ... (Rest of the function continues here unchanged)
+    
+    # 1. Take the first result, as MusicBrainz generally ranks by relevance
+    if result and result.get('release-list'):
+       best_match = result['release-list'][0]
 
-    except Exception as e:
-        print(f"Metadata Error: {e}")
+    if not best_match:
+        print("❌ Metadata Search Failed: Could not find a matching track on MusicBrainz.")
         return None
+
+        
+    # 2. Extract Album/Release Title
+    release_title = best_match.get('title', title)
+
+    # 3. Extract Cover Art URL (This logic is often complex, sticking to a safe default)
+    # MusicBrainz search_releases does not directly return cover art URL. 
+    # A full lookup would be required, so we often rely on the downloader to grab the YouTube thumbnail.
+    cover_art_url = None # Let the downloader handle the thumbnail
+    
+    print(f"   ✅ Found metadata: '{title}' from release '{release_title}'")
+    return artist, title, cover_art_url

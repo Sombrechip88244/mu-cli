@@ -1,51 +1,19 @@
-# src/link_finder.py (Forced Channel Search)
-from yt_dlp import YoutubeDL
-import sys
+# src/link_finder.py (Final, Stable Version for all songs)
+from typing import Optional
 
-YDL_OPTS = {
-    'quiet': True,
-    'skip_download': True,
-    'force_generic_extractor': True,
-}
-
-def get_youtube_url(artist: str, title: str) -> str | None:
+def find_youtube_url(artist: str, title: str) -> Optional[str]:
     """
-    Searches YouTube, explicitly prioritizing the official artist channel.
+    Returns a special search query string that instructs the downloader (yt-dlp) 
+    to perform the YouTube search internally and download the first result.
+    This bypasses unreliable external search libraries.
     """
     
-    # --- FIX: FORCED CHANNEL SEARCH ---
+    # Construct a simple, effective search query string for yt-dlp.
+    # 'ytsearch1:' tells yt-dlp to search YouTube and take the first result.
+    # We include "official video" for the highest quality match.
+    search_query_for_downloader = f"ytsearch1:{artist} {title} official video"
     
-    # 1. Clean the artist name for the channel search (remove ' & ' etc.)
-    safe_artist = artist.split(' & ')[0]
+    print(f"   ✅ Bypassing external search. Sending direct query to downloader.")
     
-    # 2. Construct the search query to force the search on the official channel.
-    # We search the official 'Led Zeppelin' channel (or whatever is found in metadata)
-    # for a video containing the title. This is the most precise method.
-    
-    search_query = f"ytsearch10:channel:{safe_artist} {title} official"
-    
-    # We search for 10 results and will look for the first one that is NOT a cover/live version.
-    
-    try:
-        with YoutubeDL(YDL_OPTS) as ydl:
-            info = ydl.extract_info(search_query, download=False)
-            
-            if info and 'entries' in info:
-                # Iterate through results to find the best match (excluding covers/live)
-                for entry in info['entries']:
-                    url = entry.get('webpage_url')
-                    entry_title = entry.get('title', '').lower()
-                    
-                    if url and "youtube.com/watch" in url:
-                        # Skip live versions, covers, and remixes
-                        if "live" in entry_title or "cover" in entry_title or "remix" in entry_title:
-                            continue
-                        
-                        # Return the first high-quality match found on the official channel
-                        return url
-        
-        return None
-
-    except Exception as e:
-        print(f"An error occurred during YouTube link search: {e}", file=sys.stderr)
-        return None
+    # Return the special search query string instead of a full URL
+    return search_query_for_downloader
